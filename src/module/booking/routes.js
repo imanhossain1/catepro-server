@@ -6,24 +6,61 @@ import {
   getMyBookings,
   getBookingById,
   getAllBookings,
+  updateBookingStatus,
   cancelBooking,
 } from "./controller.js";
 
+import { verifyToken } from "../../middleware/verifyToken.js";
+import { verifyRole } from "../../middleware/verifyRole.js";
+
 const router = express.Router();
 
-// Create Booking
-router.post("/", createBooking);
+// Customer: Create Booking
+router.post(
+  "/",
+  verifyToken,
+  verifyRole("customer"),
+  createBooking
+);
 
-// Customer Bookings
-router.get("/my", getMyBookings);
+// Customer: নিজের Bookings দেখা
+router.get(
+  "/my",
+  verifyToken,
+  verifyRole("customer"),
+  getMyBookings
+);
 
-// All Bookings
-router.get("/", getAllBookings);
+// Admin ও Manager: সব Bookings দেখা
+router.get(
+  "/",
+  verifyToken,
+  verifyRole("admin", "manager"),
+  getAllBookings
+);
 
-// Cancel Pending Booking
-router.patch("/:id/cancel", cancelBooking);
+// Manager/Admin: Booking status update
+router.patch(
+  "/:id/status",
+  verifyToken,
+  verifyRole("admin", "manager"),
+  updateBookingStatus
+);
 
-// Single Booking Details
-router.get("/:id", getBookingById);
+// Customer: নিজের Pending Booking Cancel
+router.patch(
+  "/:id/cancel",
+  verifyToken,
+  verifyRole("customer"),
+  cancelBooking
+);
+
+// Booking Details
+router.get(
+  "/:id",
+  verifyToken,
+  verifyRole("customer", "manager", "admin"),
+  getBookingById
+);
 
 export default router;

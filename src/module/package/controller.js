@@ -3,6 +3,22 @@ import { packageCollectionName } from "./model.js";
 
 import { ObjectId } from "mongodb";
 
+// Client এবং database-এর দুটো price field একইভাবে ব্যবহার করতে পারে।
+const normalizePackage = (packageData) => {
+  const price = Number(
+    packageData.pricePerPerson ?? packageData.price
+  );
+
+  return {
+    ...packageData,
+    pricePerPerson: Number.isFinite(price)
+      ? price
+      : packageData.pricePerPerson ?? packageData.price,
+    price: Number.isFinite(price)
+      ? price
+      : packageData.price ?? packageData.pricePerPerson,
+  };
+};
 
 // সব Catering Package Fetch করা
 export const getAllPackages = async (req, res) => {
@@ -15,11 +31,13 @@ export const getAllPackages = async (req, res) => {
       .sort({ _id: -1 })
       .toArray();
 
+    const normalizedPackages = packages.map(normalizePackage);
+
     res.status(200).json({
       success: true,
       message: "Packages fetched successfully",
-      total: packages.length,
-      data: packages,
+      total: normalizedPackages.length,
+      data: normalizedPackages,
     });
   } catch (error) {
     console.error("Get packages error:", error);
@@ -59,7 +77,7 @@ export const getPackageById = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: packageData,
+      data: normalizePackage(packageData),
     });
   } catch (error) {
     console.error("Get package error:", error);

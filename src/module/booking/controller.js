@@ -2,8 +2,40 @@
 import { getDB } from "../../config/db.js";
 import { ObjectId } from "mongodb";
 
-import { bookingCollectionName } from "./model.js";
 import { packageCollectionName } from "../package/model.js";
+
+import { bookingCollectionName } from "./model.js";
+
+const normalizeBookingStatus = (status) => {
+  const normalizedStatus = String(status || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ");
+
+  const aliases = {
+    accepted: "confirmed",
+    "inprogress": "in progress",
+  };
+
+  return aliases[normalizedStatus] || normalizedStatus;
+};
+
+const isValidFutureDate = (dateValue, today) => {
+  if (
+    typeof dateValue !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)
+  ) {
+    return false;
+  }
+
+  const date = new Date(`${dateValue}T00:00:00Z`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === dateValue &&
+    dateValue > today
+  );
+};
 
 // Create New Booking
 export const createBooking = async (req, res) => {
@@ -13,7 +45,6 @@ export const createBooking = async (req, res) => {
     const {
       packageId,
       customerName,
-      customerEmail,
       eventType,
       eventDate,
       eventLocation,
@@ -22,10 +53,20 @@ export const createBooking = async (req, res) => {
       specialRequirements,
     } = req.body;
 
-    // Required field check
+    // JWT থেকে Customer Information
+    const customerEmail = req.user?.email;
+    const customerId = req.user?.id;
+
+    if (!customerEmail || !customerId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized customer",
+      });
+    }
+
+    // Required Fields
     if (
       !packageId ||
-      !customerEmail?.trim() ||
       !eventType ||
       !eventDate ||
       !eventLocation?.trim() ||
@@ -38,7 +79,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate Package ID
     if (!ObjectId.isValid(packageId)) {
       return res.status(400).json({
         success: false,
@@ -62,9 +102,10 @@ export const createBooking = async (req, res) => {
     }
 
     const guests = Number(guestCount);
-    const pricePerPerson = Number(packageData.pricePerPerson);
+    const pricePerPerson = Number(
+      packageData.pricePerPerson ?? packageData.price
+    );
 
-    // Validate Guest Count
     if (
       !Number.isInteger(guests) ||
       guests < Number(packageData.minimumGuests || 1)
@@ -82,27 +123,19 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate Future Event Date
+    // Future Event Date Validation
     const today = new Date().toLocaleDateString("en-CA", {
       timeZone: "Asia/Dhaka",
     });
 
-    const validDate =
-      typeof eventDate === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(eventDate) &&
-      !Number.isNaN(Date.parse(`${eventDate}T00:00:00Z`)) &&
-      new Date(`${eventDate}T00:00:00Z`)
-        .toISOString()
-        .slice(0, 10) === eventDate;
-
-    if (!validDate || eventDate <= today) {
+    if (!isValidFutureDate(eventDate, today)) {
       return res.status(400).json({
         success: false,
         message: "Please select a valid future event date",
       });
     }
 
-    // Package থেকে Menu নেওয়া
+    // Package Menu
     const includedMenu =
       packageData.includedMenu ||
       packageData.menuItems ||
@@ -114,9 +147,9 @@ export const createBooking = async (req, res) => {
       packageId: new ObjectId(packageId),
       packageName: packageData.name,
 
-      customerId: null,
-      customerName: customerName || "",
-      customerEmail: customerEmail.trim().toLowerCase(),
+      customerId,
+      customerName: customerName || req.user.name || "",
+      customerEmail: customerEmail.toLowerCase(),
 
       eventType,
       eventDate,
@@ -137,7 +170,6 @@ export const createBooking = async (req, res) => {
       updatedAt: new Date(),
     };
 
-    // Save Booking
     const result = await db
       .collection(bookingCollectionName)
       .insertOne(bookingData);
@@ -160,23 +192,24 @@ export const createBooking = async (req, res) => {
   }
 };
 
-// Get Customer Bookings
+// Get Customer's Own Bookings
 export const getMyBookings = async (req, res) => {
   try {
     const db = getDB();
 
-    const email = req.query.email?.trim().toLowerCase();
-
+    const email = req.user?.email;
     if (!email) {
-      return res.status(400).json({
+      return res.status(401).json({
         success: false,
-        message: "Customer email is required",
+        message: "Unauthorized customer",
       });
     }
 
     const bookings = await db
       .collection(bookingCollectionName)
-      .find({ customerEmail: email })
+      .find({
+        customerEmail: email.toLowerCase(),
+      })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -221,6 +254,17 @@ export const getBookingById = async (req, res) => {
       });
     }
 
+    // Customer নিজের Booking দেখতে পারবে
+    if (
+      req.user?.role === "customer" &&
+      booking.customerEmail !== req.user.email?.toLowerCase()
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot access this booking",
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: "Booking details loaded successfully",
@@ -262,6 +306,76 @@ export const getAllBookings = async (req, res) => {
   }
 };
 
+// Manager/Admin: Booking status update
+export const updateBookingStatus = async (req, res) => {
+  try {
+    const db = getDB();
+    const { id } = req.params;
+    const status = normalizeBookingStatus(req.body?.status);
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking ID",
+      });
+    }
+
+    const allowedStatuses = [
+      "pending",
+      "confirmed",
+      "preparation",
+      "in progress",
+      "completed",
+      "rejected",
+      "cancelled",
+    ];
+
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking status",
+      });
+    }
+
+    const bookingId = new ObjectId(id);
+    const result = await db
+      .collection(bookingCollectionName)
+      .updateOne(
+        { _id: bookingId },
+        {
+          $set: {
+            status,
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found",
+      });
+    }
+
+    const booking = await db
+      .collection(bookingCollectionName)
+      .findOne({ _id: bookingId });
+
+    return res.status(200).json({
+      success: true,
+      message: "Booking status updated successfully",
+      data: booking,
+    });
+  } catch (error) {
+    console.error("Update booking status error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update booking status",
+    });
+  }
+};
+
 // Cancel Pending Booking
 export const cancelBooking = async (req, res) => {
   try {
@@ -280,6 +394,7 @@ export const cancelBooking = async (req, res) => {
       .updateOne(
         {
           _id: new ObjectId(id),
+          customerEmail: req.user?.email?.toLowerCase(),
           status: "pending",
         },
         {
