@@ -4,47 +4,38 @@ import cors from "cors";
 
 import { databaseMiddleware } from "./middleware/databaseMiddleware.js";
 
+// সব Routes Import
 import packageRoutes from "./module/package/routes.js";
 import bookingRoutes from "./module/booking/routes.js";
 import userRoutes from "./module/user/routes.js";
-
-// Admin Booking Routes
+import managerPackageRoutes from "./module/manager/package/routes.js";
 import adminBookingRoutes from "./module/adminBooking/routes.js";
-// Admin Package Routes
-import adminPackageRoutes from "./module/admin/routes.js";
 
 const app = express();
 
-app.use(cors({
-  origin: process.env.CLIENT_URL || "http://localhost:3000",
-}));
+// Middleware
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL || "http://localhost:3000",
+  })
+);
 
 app.use(express.json());
 
-// Server test route
-app.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to CaterPro API",
-  });
-});
-
-// Database middleware
+// Database Middleware
 app.use(databaseMiddleware);
 
-// Package routes
+// Routes
 app.use("/api/packages", packageRoutes);
-
-// Booking routes
 app.use("/api/bookings", bookingRoutes);
-
-// User routes
 app.use("/api/users", userRoutes);
-
-// Admin Booking routes
+app.use("/api/manager/packages", managerPackageRoutes);
 app.use("/api/admin/bookings", adminBookingRoutes);
-  
-// Admin Package routes
-app.use("/api/admin/packages", adminPackageRoutes);
 
+// Test Route
+app.get("/", (req, res) => {
+  res.send("CaterPro Server is Running");
+});
+
+// Express App Export
 export default app;
