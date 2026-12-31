@@ -34,3 +34,4 @@ router.patch("/:id", updateManagerPackage);
 router.delete("/:id", deleteManagerPackage);
 
 export default router;
+
